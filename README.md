@@ -111,9 +111,12 @@ new units, and remove the old units and `/opt/panda-invoice-download`. Moving th
 
 ## Notes
 
+- A new invoice can be listed before its PDF is available. For the first 5 days that is only logged
+  and retried on the next run (exit code 0, `last_success` not updated); after that it counts as a
+  failure.
 - Some old invoices have no PDF on Panda's side (the portal answers "Bad Request"). An invoice
   older than 30 days with no PDF is recorded in `STATE_DIR/no_pdf.json` and skipped from then on;
-  a newer one counts as a failure and is retried on the next run (Panda may not have generated it yet).
+  one between 5 and 30 days old counts as a failure and is retried on the next run.
 - One failed invoice does not stop the run; failures are reported together at the end.
 - The portal's `hasTransactionFile` flag is `false` even for invoices that download fine, so the
   script ignores it.
