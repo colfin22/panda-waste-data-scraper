@@ -382,7 +382,8 @@ def write_lifts(cfg: Config, lines: list[str]) -> None:
         raise RunError(step, f"HTTP {r.status_code} {r.text[:300]}")
 
 
-NO_PDF_GRACE_DAYS = 30   # a newer invoice without a PDF may not be generated yet: retry it
+NO_PDF_QUIET_DAYS = 5    # a new invoice is listed before its PDF exists: retry without a failure
+NO_PDF_GRACE_DAYS = 30   # still no PDF after the quiet days: failure (alert), but keep retrying
 
 
 def run(cfg: Config, dry_run: bool) -> tuple[int, list[str]]:
@@ -400,7 +401,7 @@ def run(cfg: Config, dry_run: bool) -> tuple[int, list[str]]:
         no_pdf = set(json.loads(no_pdf_file.read_text()))
     except (OSError, ValueError):
         no_pdf = set()
-    new, failures = 0, []
+    new, waiting, failures = 0, 0, []
     for inv in sorted(invoices, key=lambda t: t["transactionDate"]):
         number, date = inv["transactionNumber"], inv["transactionDate"][:10]
         if number in no_pdf:
@@ -423,6 +424,10 @@ def run(cfg: Config, dry_run: bool) -> tuple[int, list[str]]:
                 LOG.warning("invoice %s (%s, %d days old): Panda has no PDF, recorded and skipped from now on",
                             number, date, age)
                 no_pdf.add(number)
+                continue
+            if age < NO_PDF_QUIET_DAYS:
+                LOG.warning("invoice %s (%s): no PDF yet, will try again next run", number, date)
+                waiting += 1
                 continue
             LOG.error("%s", exc)
             failures.append(f"invoice {number} ({date}): no PDF yet")
@@ -453,7 +458,7 @@ def run(cfg: Config, dry_run: bool) -> tuple[int, list[str]]:
     if not dry_run:
         cfg.state_dir.mkdir(parents=True, exist_ok=True)
         no_pdf_file.write_text(json.dumps(sorted(no_pdf)) + "\n")
-        if not failures:
+        if not failures and not waiting:   # no last_success while waiting, so later runs retry today
             (cfg.state_dir / "last_success").write_text(dt.datetime.now().isoformat(timespec="seconds") + "\n")
     return new, failures
 
